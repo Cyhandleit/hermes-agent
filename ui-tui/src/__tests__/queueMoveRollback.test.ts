@@ -76,7 +76,13 @@ afterEach(() => {
 
 const saved = (...texts: string[]) =>
   texts.map((text, index) => {
-    const item: QueueItem = { createdAt: 1000 + index, destination, display: text, submissionId: crypto.randomUUID(), text }
+    const item: QueueItem = {
+      createdAt: 1000 + index,
+      destination,
+      display: text,
+      submissionId: crypto.randomUUID(),
+      text
+    }
     savePendingInput(item)
 
     return item
@@ -88,16 +94,18 @@ const failNth = (step: 'rename' | 'sync', failures: number[], beforeFailing: () 
   const fn = step === 'rename' ? renameSync : fsyncSync
   const original = step === 'rename' ? real.renameSync : real.fsyncSync
 
-  vi.mocked(fn).mockClear().mockImplementation(((...args: unknown[]) => {
-    calls += 1
+  vi.mocked(fn)
+    .mockClear()
+    .mockImplementation(((...args: unknown[]) => {
+      calls += 1
 
-    if (failures.includes(calls)) {
-      beforeFailing()
-      throw new Error(`disk full on call ${calls}`)
-    }
+      if (failures.includes(calls)) {
+        beforeFailing()
+        throw new Error(`disk full on call ${calls}`)
+      }
 
-    return (original as (...a: unknown[]) => unknown)(...args)
-  }) as never)
+      return (original as (...a: unknown[]) => unknown)(...args)
+    }) as never)
 }
 
 const move = (items: QueueItem[], command: string) => {
@@ -107,7 +115,12 @@ const move = (items: QueueItem[], command: string) => {
     throw new Error(`not a queue management command: ${command}`)
   }
 
-  return applyQueuePlan(plan, { items, refresh: () => undefined, removeAt: () => undefined, rows: items.map(item => item.display) })
+  return applyQueuePlan(plan, {
+    items,
+    refresh: () => undefined,
+    removeAt: () => undefined,
+    rows: items.map(item => item.display)
+  })
 }
 
 const onDisk = () => loadPendingInputs(destination).map(item => item.text)
@@ -203,7 +216,7 @@ it('leaves a record another client restamped after this move saved it', () => {
   expect(onDisk()).toEqual(['A', 'B', 'C2'])
 })
 
-it('leaves a record another client edited, keeping this move\'s stamp, after this move saved it', () => {
+it("leaves a record another client edited, keeping this move's stamp, after this move saved it", () => {
   const items = saved('A', 'B', 'C')
   failNth('rename', [3], () => saveElsewhere('C', { display: 'C2', text: 'C2' })) // /queue edit keeps createdAt
 
@@ -229,7 +242,14 @@ it('says the saved order was not restored when a saved record has no live sessio
   const items = saved('A', 'B', 'C')
   const path = join(destination.profileHome, 'tui-pending-inputs', `${items[2]!.submissionId}.json`)
   const detached = { ...destination, sid: null }
-  real.writeFileSync(path, JSON.stringify({ ...JSON.parse(real.readFileSync(path, 'utf8')), destination: detached, ownerDestination: detached }))
+  real.writeFileSync(
+    path,
+    JSON.stringify({
+      ...JSON.parse(real.readFileSync(path, 'utf8')),
+      destination: detached,
+      ownerDestination: detached
+    })
+  )
   failNth('rename', [3]) // C and A saved, B fails; C's old record cannot be saved back
 
   expect(move(items, '/queue move 3 1')).toMatch(/could not be restored$/)
@@ -461,7 +481,14 @@ const holdLock = (owner: { at?: number; host?: string; pid?: number; thread?: nu
   real.mkdirSync(journal(), { recursive: true })
   real.writeFileSync(
     lockFile(),
-    JSON.stringify({ at: Date.now(), host: hostname(), pid: process.pid, thread: threadId + 1000, token: 'other', ...owner })
+    JSON.stringify({
+      at: Date.now(),
+      host: hostname(),
+      pid: process.pid,
+      thread: threadId + 1000,
+      token: 'other',
+      ...owner
+    })
   )
 }
 
@@ -700,7 +727,11 @@ describe.each(['darwin', 'win32'] as const)('on %s, a live owner pid', name => {
   })
 
   it.each([
-    ['a failed read is tried again after 1 s', () => new Error(`spawnSync ${startCommand[name]} ETIMEDOUT`), [1, 2, 2, 3]],
+    [
+      'a failed read is tried again after 1 s',
+      () => new Error(`spawnSync ${startCommand[name]} ETIMEDOUT`),
+      [1, 2, 2, 3]
+    ],
     ['a read start time is kept for 10 s', () => startOutput(name, Date.now() - 120_000), [1, 1, 1, 2]]
   ])('%s', (_, answer, counts) => {
     const [a] = saved('A')
@@ -715,7 +746,9 @@ describe.each(['darwin', 'win32'] as const)('on %s, a live owner pid', name => {
     // Writes at 0 s, 1.1 s, 1.2 s and 11.2 s, each polling for 100 ms.
     for (const step of [0, 1_100, 100, 10_000]) {
       shift += step
-      expect(() => savePendingInput({ ...a!, text: 'A2', display: 'A2' })).toThrow(/another TUI client is still writing/)
+      expect(() => savePendingInput({ ...a!, text: 'A2', display: 'A2' })).toThrow(
+        /another TUI client is still writing/
+      )
       seen.push(startQueries(name).length)
     }
 
@@ -769,10 +802,16 @@ describe.each(['darwin', 'win32'] as const)('on %s, a live owner pid', name => {
     const seen: number[] = []
 
     // A write whose query takes its whole 1 s wait, then writes 0.5 s and 1.1 s after it returned.
-    for (const [step, wait] of [[0, 1_000], [500, 200], [600, 200]] as const) {
+    for (const [step, wait] of [
+      [0, 1_000],
+      [500, 200],
+      [600, 200]
+    ] as const) {
       slow.advance(step)
       journalLockTiming.wait = wait
-      expect(() => savePendingInput({ ...a!, text: 'A2', display: 'A2' })).toThrow(/another TUI client is still writing/)
+      expect(() => savePendingInput({ ...a!, text: 'A2', display: 'A2' })).toThrow(
+        /another TUI client is still writing/
+      )
       seen.push(slow.timeouts.length)
     }
 
@@ -1090,7 +1129,7 @@ it('holds and releases the lock when it cannot remove the temporary file it link
   expect(existsSync(lockFile())).toBe(false)
 })
 
-it('reports the write\'s own error, not a failed release after it', () => {
+it("reports the write's own error, not a failed release after it", () => {
   expect(() =>
     withPendingInputLock(destination.profileHome, () => {
       vi.mocked(readFileSync).mockImplementation(() => {
