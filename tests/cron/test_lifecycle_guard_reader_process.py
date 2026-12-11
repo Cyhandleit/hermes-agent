@@ -122,8 +122,8 @@ def test_a_child_read_that_never_returns_fails_closed_within_its_limit(tmp_path,
 
 
 @pytest.mark.platforms("posix")
-def test_one_time_limit_covers_every_read_of_a_command(tmp_path, monkeypatch):
-    """Stalled mentions share one deadline, and nothing more is read once it passes."""
+def test_after_one_read_times_out_the_walk_reads_nothing_more(tmp_path, monkeypatch):
+    """Stalled mentions cannot add up: the first timeout ends the walk's reads."""
     spawned = []
     child = tmp_path / "child.py"
     child.write_text("import time; time.sleep(30)", encoding="utf-8")
@@ -168,3 +168,17 @@ def test_a_binary_is_read_once_per_version(tmp_path, monkeypatch):
     os.utime(binary, ns=(time.time_ns(), time.time_ns() + 10**9))
     assert lifecycle_guard._read_referenced_script(binary) == ("#!/bin/sh\n" + _LIFECYCLE_LINE, False)
     assert spawned == [binary, binary]
+
+
+@pytest.mark.platforms("posix")
+def test_a_script_that_was_unreadable_is_read_once_it_is_readable(tmp_path):
+    """Only binaries are remembered: an unreadable script made readable is read on the next check."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads a mode-000 file")
+    script = _lifecycle_script(tmp_path)
+    script.chmod(0)
+    try:
+        assert lifecycle_guard._read_referenced_script(script) == (None, False)
+    finally:
+        script.chmod(0o644)
+    assert lifecycle_guard._read_referenced_script(script) == (_LIFECYCLE_LINE, False)

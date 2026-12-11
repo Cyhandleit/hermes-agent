@@ -304,8 +304,8 @@ _PIPE_TO_INTERPRETER = re.compile(
     r"\|\s*&?\s*(?:sudo\s+)?(?:sh|bash|dash|ksh|zsh|xargs|eval|source)\b"
 )
 
-# How long one command's referenced-script reads may take in total before the guard refuses the
-# command (fails closed). Each reader process gets what is left of it.
+# How long one referenced-script read may take before the guard refuses the command (fails closed).
+# After one read times out, the walk reads nothing more, so stalled reads cannot add up.
 _WORKER_TIMEOUT_S = 5.0
 
 _ReadRemoteScriptFn = Callable[[str], Optional[str]]
@@ -499,7 +499,6 @@ class _LifecycleScanBudget:
         "bytes_remaining",
         "lines_remaining",
         "paths_remaining",
-        "read_deadline",
         "read_timed_out",
         "refusal",
         "remote_reads_remaining",
@@ -512,9 +511,7 @@ class _LifecycleScanBudget:
         self.lines_remaining = _MAX_LIFECYCLE_SCAN_LINES
         self.paths_remaining = _MAX_LIFECYCLE_SCAN_PATHS
         self.remote_reads_remaining = _MAX_LIFECYCLE_SCAN_REMOTE_READS
-        # One deadline for every reader process the walk starts; after the first timeout the walk
-        # reads nothing more, so stalled mentions cannot add up.
-        self.read_deadline = time.monotonic() + _WORKER_TIMEOUT_S
+        # Set by the first read that times out; the walk reads nothing after it.
         self.read_timed_out = False
         self.refusal: Optional[str] = None
         self.scanned_bodies: set[str] = set()
@@ -1261,9 +1258,11 @@ _READER_REASONS = {
     script_reader.REASON_SPECIAL: "is not a regular file (a device, FIFO or socket)",
     script_reader.REASON_CLOUD: "lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage) that the guard refuses to open",
 }
-# Keyed by (st_dev, st_ino, st_size, st_mtime_ns): files the reader found nothing to scan in (binaries
-# such as /usr/bin/git, .venv/bin/python), so a repeat reference does not start another process.
-_SKIP_CACHE: dict[tuple[int, int, int, int], bool] = {}
+# Compiled binaries the reader saw (/usr/bin/git, .venv/bin/python), keyed by device, inode, size,
+# mode, mtime and ctime, so a repeat reference starts no process. Only binaries: an unreadable file
+# that becomes readable keeps its inode, size and mtime but must be read again (chmod changes ctime
+# and mode anyway).
+_SKIP_CACHE: dict[tuple[int, ...], bool] = {}
 _SKIP_CACHE_MAX = 512
 
 
@@ -1305,11 +1304,13 @@ def _read_referenced_script_checked(
         return None, False, None  # Invalid paths (including embedded NULs) are not scripts.
     if metadata is not None and stat.S_ISDIR(metadata.st_mode):
         return None, False, None
-    key = None if metadata is None else (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns)
+    key = None if metadata is None else (
+        metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mode, metadata.st_mtime_ns,
+        metadata.st_ctime_ns)
     if key is not None and _SKIP_CACHE.get(key):
         return None, False, None
-    text, unsafe, reason = _read_referenced_script_isolated(path, max_bytes=max_bytes, budget=budget)
-    if key is not None and text is None and not unsafe:
+    text, unsafe, reason, binary = _read_referenced_script_isolated(path, max_bytes=max_bytes, budget=budget)
+    if key is not None and binary:
         if len(_SKIP_CACHE) >= _SKIP_CACHE_MAX:
             _SKIP_CACHE.clear()
         _SKIP_CACHE[key] = True
@@ -1318,41 +1319,39 @@ def _read_referenced_script_checked(
 
 def _read_referenced_script_isolated(
     path: Path, *, max_bytes: Optional[int] = None, budget: Optional[_LifecycleScanBudget] = None,
-) -> tuple[Optional[str], bool, Optional[str]]:
+) -> tuple[Optional[str], bool, Optional[str], bool]:
     """Read *path* in a reader process (``cron/script_reader.py``). A point-in-time registry check
     is not enough for an in-process open/read/close: a connection opened during the read would lose
     its POSIX locks at our close. The child's close cannot touch this process's locks, and no
     stalled file syscall holds the shared registry lock. The result is the child's stdout; its exit
-    status is never trusted (see the reader's docstring)."""
+    status is never trusted (see the reader's docstring). The last element is True for a binary."""
     from hermes_cli._subprocess_compat import bounded_probe_run
 
-    budget = budget if budget is not None else _LifecycleScanBudget()
-    remaining = budget.read_deadline - time.monotonic()
     timed_out = f"`{path}` could not be read within the {_WORKER_TIMEOUT_S:g} s scan time limit"
-    if budget.read_timed_out or remaining <= 0:
-        budget.read_timed_out = True
-        return None, True, timed_out
+    if budget is not None and budget.read_timed_out:
+        return None, True, timed_out, False
     try:
         result = bounded_probe_run(
-            _reader_argv(path, _capped_read_limit(max_bytes)), timeout=remaining, text=False,
+            _reader_argv(path, _capped_read_limit(max_bytes)), timeout=_WORKER_TIMEOUT_S, text=False,
             raise_on_spawn_failure=True,
         )
     except Exception:
         # Deliberate catch-all: any spawn failure, not only OSError, must fail closed.
         logger.warning("lifecycle guard could not start its script reader", exc_info=True)
-        return None, True, f"`{path}` could not be checked: the guard's reader process failed to start"
+        return None, True, f"`{path}` could not be checked: the guard's reader process failed to start", False
     if result is None:
-        budget.read_timed_out = True
-        return None, True, timed_out
+        if budget is not None:
+            budget.read_timed_out = True
+        return None, True, timed_out, False
     output = result.stdout or b""
     tag, payload = output[:1], output[1:]
     if tag == script_reader.TEXT:
-        return payload.decode("utf-8", errors="replace"), False, None
-    if tag == script_reader.SKIP and not payload:
-        return None, False, None
+        return payload.decode("utf-8", errors="replace"), False, None, False
+    if tag in (script_reader.SKIP, script_reader.BINARY) and not payload:
+        return None, False, None, tag == script_reader.BINARY
     if tag == script_reader.UNSAFE and payload in _READER_REASONS:
-        return None, True, f"`{path}` {_READER_REASONS[payload]}"
-    return None, True, f"`{path}` could not be checked: the guard's reader process failed"
+        return None, True, f"`{path}` {_READER_REASONS[payload]}", False
+    return None, True, f"`{path}` could not be checked: the guard's reader process failed", False
 
 
 def _sanitize_remote_script_text(

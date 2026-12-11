@@ -9,7 +9,8 @@ kanban dispatcher's zombie reaper) can collect the child first, and then the sta
 Output is one tag byte, then a payload:
 
 - ``T`` + script bytes: text to scan.
-- ``S``: nothing to scan (missing, unreadable, a directory, a compiled binary).
+- ``S``: nothing to scan (missing, unreadable, a directory).
+- ``B``: a compiled binary, also nothing to scan.
 - ``U`` + a reason code: refuse. ``size`` is over the byte limit, ``special`` is a device, FIFO or
   socket, ``cloud`` is a FileProvider path.
 
@@ -20,7 +21,7 @@ import os
 import stat
 import sys
 
-TEXT, SKIP, UNSAFE = b"T", b"S", b"U"
+TEXT, SKIP, BINARY, UNSAFE = b"T", b"S", b"B", b"U"
 REASON_SIZE, REASON_SPECIAL, REASON_CLOUD = b"size", b"special", b"cloud"
 
 # Bytes sniffed before reading a file in full.
@@ -87,7 +88,7 @@ def read_script(path: str, byte_limit: int) -> bytes:
         # byte alone: bash runs a text script straight past one (#77927).
         data = os.read(descriptor, BINARY_SNIFF_BYTES)
         if has_binary_magic(data):
-            return SKIP
+            return BINARY
         if metadata.st_size > byte_limit:
             return UNSAFE + REASON_SIZE
         while len(data) <= byte_limit:
@@ -100,7 +101,7 @@ def read_script(path: str, byte_limit: int) -> bytes:
     finally:
         os.close(descriptor)
     if has_binary_magic(data):
-        return SKIP
+        return BINARY
     # Size check before NUL stripping: stripping shrinks the buffer and would let an oversized file
     # slip under the limit.
     if len(data) > byte_limit:
