@@ -154,6 +154,8 @@ def test_line_budget_fails_closed_before_tokenizing_every_line(
         lexers += 1
         return real_shlex(*args, **kwargs)
 
+    # Patch only the guard's own `shlex`: the suite's live-system guard runs shlex.split on every
+    # subprocess, so a global patch would also hit the reader process the guard starts.
     monkeypatch.setattr(lifecycle_guard, "shlex", SimpleNamespace(shlex=counting))
     root = f"bash {shlex.quote(str(script))}"
     assert guard(root) is True
