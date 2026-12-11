@@ -1499,6 +1499,8 @@
   "settings.fieldLabels.desktop.repoScanRoots": ["ar"],
   "settings.fieldLabels.stt.deepinfra.model": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "settings.fieldLabels.stt.echoTranscripts": ["ar","ja"],
+  "settings.fieldLabels.stt.gemini.mode": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
+  "settings.fieldLabels.stt.gemini.model": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "settings.fieldLabels.stt.openai.streamingModel": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "settings.fieldLabels.stt.streaming": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "settings.fieldLabels.stt.xai.model": ["ar","de","es","fr","ja","ru","zh","zh-hant"],

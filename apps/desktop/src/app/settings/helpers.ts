@@ -362,7 +362,8 @@ const BUILTIN_STT_PROVIDERS = new Set([
   'mistral',
   'xai',
   'elevenlabs',
-  'deepinfra'
+  'deepinfra',
+  'gemini'
 ])
 
 // A user-declared command provider, mirroring the runtime discriminator
